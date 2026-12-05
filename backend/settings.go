@@ -1,7 +1,9 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -39,7 +41,11 @@ const (
 //
 // 字段命名沿用 JSON 下划线风格，与项目其它配置文件保持一致。
 type AlertThresholds struct {
-	// Enabled 是观测告警总开关。关闭后巡检仍可运行，但不发送任何观测类推送。
+	// Enabled 控制是否发送观测类推送。
+	//
+	// 注意语义：它不控制「是否检测」。异常检测始终运行（运行观测页面
+	// 一直会显示上游异常、健康检查配错等），本开关只决定这些异常
+	// 要不要推送出去。这样「关掉推送」不会让人误以为系统没在检查。
 	Enabled bool `json:"enabled"`
 	// CheckInterval 是巡检周期，Go duration 字符串（如 "60s"）。
 	CheckInterval string `json:"check_interval"`
@@ -247,6 +253,43 @@ func validateAlertThresholds(cfg AlertThresholds) error {
 		}
 	}
 	return nil
+}
+
+// alertThresholdsHandler 读写观测告警阈值。
+//
+// 独立接口供「推送通知」页面使用：用户在那里勾选需要阈值的事件时，
+// 就地配置阈值，不必跳到别的页面。
+//
+// 注意只读写 observability_alerts 这一个字段，其余系统设置不受影响。
+func alertThresholdsHandler(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, http.StatusOK, currentAlertThresholds())
+	case http.MethodPut:
+		var cfg AlertThresholds
+		if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
+			http.Error(w, "bad json: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		if err := validateAlertThresholds(fillAlertThresholdsZeroValues(cfg)); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		// 读出现有系统设置，只替换阈值字段，避免覆盖 ACME 邮箱等。
+		settings, err := loadSystemSettings()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		settings.ObservabilityAlerts = normalizeAlertThresholds(cfg)
+		if err := saveSystemSettings(settings); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, http.StatusOK, settings.ObservabilityAlerts)
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
 }
 
 // alertThresholdsCache 缓存解析后的阈值，避免每次巡检都读配置文件。

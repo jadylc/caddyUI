@@ -88,14 +88,17 @@ type notificationEventSpec struct {
 	Category string `json:"category"`
 	// Severity 决定展示样式与免打扰穿透规则。
 	Severity string `json:"severity"`
-	// GatedBy 表示该事件是否受系统设置里的某个开关控制。
-	// 目前只有观测告警（observability）受「启用观测告警」总开关控制；
-	// 为空表示事件始终可能产生。
+	// GatedBy 表示该事件是否受某条规则的开关控制。
+	// 目前只有「默认关闭」的可选规则需要 gate：错误率和延迟。
+	// 其余观测规则（上游、健康检查、重载、日志体积）默认常开，不做 gate。
 	GatedBy string `json:"gated_by,omitempty"`
 }
 
-// notificationGateObservability 对应系统设置里的「启用观测告警」开关。
-const notificationGateObservability = "observability"
+// 规则级 gate：对应 AlertThresholds 里的规则开关。
+const (
+	notificationGateErrorRate = "error_rate"
+	notificationGateLatency   = "latency"
+)
 
 // notificationCategories 是分类的中文名，供前端分组展示与订阅。
 var notificationCategories = []struct {
@@ -133,31 +136,46 @@ var notificationEventSpecs = []notificationEventSpec{
 	// 域名监控
 	{ID: notificationEventMonitorFailed, Name: "监控异常", Description: "域名监控整体状态从非错误变为错误", Category: notificationCategoryMonitor, Severity: notificationSeverityCritical},
 	{ID: notificationEventMonitorRecovered, Name: "监控恢复", Description: "域名监控整体状态从错误恢复", Category: notificationCategoryMonitor, Severity: notificationSeverityRecovery},
-	// 上游健康（受观测告警总开关控制）
-	{ID: notificationEventUpstreamUnhealthy, Name: "上游不健康", Description: "主动健康检查判定上游不可用", Category: notificationCategoryUpstream, Severity: notificationSeverityCritical, GatedBy: notificationGateObservability},
-	{ID: notificationEventUpstreamRecovered, Name: "上游恢复", Description: "上游重新通过健康检查", Category: notificationCategoryUpstream, Severity: notificationSeverityRecovery, GatedBy: notificationGateObservability},
-	{ID: notificationEventHealthCheckMisconfig, Name: "健康检查疑似配错", Description: "健康检查持续失败，通常意味着路径配置错误", Category: notificationCategoryUpstream, Severity: notificationSeverityWarning, GatedBy: notificationGateObservability},
-	// 运行观测（受观测告警总开关控制）
-	{ID: notificationEventReloadFailed, Name: "配置重载失败", Description: "Caddy 配置重载未成功", Category: notificationCategoryRuntime, Severity: notificationSeverityCritical, GatedBy: notificationGateObservability},
-	{ID: notificationEventLogSizeExceeded, Name: "日志体积超限", Description: "caddy.log 超过配置的体积阈值", Category: notificationCategoryRuntime, Severity: notificationSeverityWarning, GatedBy: notificationGateObservability},
-	{ID: notificationEventErrorRateSpike, Name: "错误率飙升", Description: "5xx 响应占比超过阈值", Category: notificationCategoryRuntime, Severity: notificationSeverityWarning, GatedBy: notificationGateObservability},
-	{ID: notificationEventLatencySpike, Name: "延迟飙升", Description: "P95 响应延迟超过阈值", Category: notificationCategoryRuntime, Severity: notificationSeverityWarning, GatedBy: notificationGateObservability},
+	// 上游健康（默认规则常开，不 gate）
+	{ID: notificationEventUpstreamUnhealthy, Name: "上游不健康", Description: "主动健康检查判定上游不可用", Category: notificationCategoryUpstream, Severity: notificationSeverityCritical},
+	{ID: notificationEventUpstreamRecovered, Name: "上游恢复", Description: "上游重新通过健康检查", Category: notificationCategoryUpstream, Severity: notificationSeverityRecovery},
+	{ID: notificationEventHealthCheckMisconfig, Name: "健康检查疑似配错", Description: "健康检查持续失败，通常意味着路径配置错误", Category: notificationCategoryUpstream, Severity: notificationSeverityWarning},
+	// 运行观测：重载与日志体积默认常开
+	{ID: notificationEventReloadFailed, Name: "配置重载失败", Description: "Caddy 配置重载未成功", Category: notificationCategoryRuntime, Severity: notificationSeverityCritical},
+	{ID: notificationEventLogSizeExceeded, Name: "日志体积超限", Description: "caddy.log 超过配置的体积阈值", Category: notificationCategoryRuntime, Severity: notificationSeverityWarning},
+	// 错误率与延迟是可选规则，默认关闭，需要在推送页勾选并配阈值
+	{ID: notificationEventErrorRateSpike, Name: "错误率飙升", Description: "5xx 响应占比超过阈值", Category: notificationCategoryRuntime, Severity: notificationSeverityWarning, GatedBy: notificationGateErrorRate},
+	{ID: notificationEventLatencySpike, Name: "延迟飙升", Description: "P95 响应延迟超过阈值", Category: notificationCategoryRuntime, Severity: notificationSeverityWarning, GatedBy: notificationGateLatency},
 	// 系统
 	{ID: notificationEventTest, Name: "测试消息", Description: "推送渠道连通性测试", Category: notificationCategorySystem, Severity: notificationSeverityInfo},
 }
 
-// notificationGateStates 返回各事件开关的当前状态。
+// notificationGateStates 返回各规则开关的当前状态。
 //
-// 前端据此把「当前不可能触发」的事件置灰：例如「启用观测告警」关闭时，
-// 观测类事件不会产生，勾选它们只会让用户误以为配好了却收不到消息。
+// 前端据此把「规则未启用」的事件置灰：例如错误率规则默认关闭，
+// 勾选它不会产生消息，需要先在推送页把它启用并配置阈值。
 func notificationGateStates() map[string]map[string]any {
 	thresholds := currentAlertThresholds()
+	// 推送总开关关闭时，所有观测类事件都不会发出，统一用 observability 状态提示。
+	pushPaused := !thresholds.Enabled
 	return map[string]map[string]any{
-		notificationGateObservability: {
-			"enabled":      thresholds.Enabled,
-			"label":        "观测告警",
-			"hint":         "在「运行观测 → 告警设置」中启用后，这些消息才会产生",
-			"settings_url": "/caddy/observability/alerts",
+		notificationGateErrorRate: {
+			"enabled":      thresholds.ErrorRateEnabled && !pushPaused,
+			"label":        "错误率告警",
+			"hint":         "勾选下方阈值后生效；阈值基于运行观测的 5xx 占比",
+			"settings_url": "/settings/notifications",
+		},
+		notificationGateLatency: {
+			"enabled":      thresholds.LatencyEnabled && !pushPaused,
+			"label":        "延迟告警",
+			"hint":         "勾选下方阈值后生效；阈值基于运行观测的 P95 延迟",
+			"settings_url": "/settings/notifications",
+		},
+		// 推送暂停状态：只影响提示，不 gate 单个事件（规则本身仍在跑）。
+		"observability_push": {
+			"enabled": !pushPaused,
+			"label":   "观测告警推送",
+			"hint":    "观测告警推送已暂停，异常仍会被记录在运行观测页面，但不会发送通知",
 		},
 	}
 }

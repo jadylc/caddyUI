@@ -545,12 +545,6 @@
   "observability": {
     "defaultMessage": "运行观测"
   },
-  "observability-overview": {
-    "defaultMessage": "观测概览"
-  },
-  "observability-alerts": {
-    "defaultMessage": "告警设置"
-  },
   "dead-host": {
     "defaultMessage": "错误页面"
   },

@@ -11,6 +11,8 @@ import {
 	updateNotificationChannel,
 } from "src/api/backend";
 import { Button } from "src/components";
+import { ThresholdForEvent, blankThresholds, eventNeedsThreshold } from "src/components/Form/AlertThresholdsFields";
+import { useAlertThresholds, useSetAlertThresholds } from "src/hooks";
 import { useConfirmClose } from "src/hooks/useConfirmClose";
 import { showSuccess } from "src/notifications";
 import { ConfirmDiscardModal } from "./ConfirmDiscardModal";
@@ -80,6 +82,20 @@ const NotificationChannelModal = EasyModal.create(
 	const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 	const isEdit = !!draft.id;
 
+	// 观测告警阈值：勾选需要阈值的事件时就地配置。
+	const alertQuery = useAlertThresholds();
+	const { mutate: saveAlerts } = useSetAlertThresholds();
+	const alertCfg = { ...blankThresholds(), ...(alertQuery.data || {}) };
+	const updateAlertThreshold = <K extends keyof typeof alertCfg>(
+		key: K,
+		value: (typeof alertCfg)[K],
+	) => {
+		saveAlerts(
+			{ ...alertCfg, [key]: value },
+			{ onError: (err: any) => setErrorMsg(err.message) },
+		);
+	};
+
 	const validate = (d: NotificationChannel): Record<string, string> => {
 		const errs: Record<string, string> = {};
 		if (!d.name?.trim()) errs.name = "error.required";
@@ -100,13 +116,27 @@ const NotificationChannelModal = EasyModal.create(
 
 	const toggleEvent = (event: string) => {
 		const selectedEvents = draft.events || [];
+		const checked = !selectedEvents.includes(event);
 		updateDraft(
 			"events",
-			selectedEvents.includes(event)
-				? selectedEvents.filter((item) => item !== event)
-				: [...selectedEvents, event],
+			checked
+				? [...selectedEvents, event]
+				: selectedEvents.filter((item) => item !== event),
 		);
+		// 勾选时启用对应规则，取消时关闭。
+		syncRuleForEvent(event, checked);
 	};
+
+	// 勾选「错误率飙升」「延迟飙升」时自动启用对应规则，
+	// 否则事件仍被 gate 挡住、勾了也不会产生消息。
+	function syncRuleForEvent(eventId: string, checked: boolean) {
+		if (eventId === "error_rate_spike" && alertCfg.errorRateEnabled !== checked) {
+			updateAlertThreshold("errorRateEnabled", checked);
+		}
+		if (eventId === "latency_spike" && alertCfg.latencyEnabled !== checked) {
+			updateAlertThreshold("latencyEnabled", checked);
+		}
+	}
 
 	// 事件是否因开关关闭而暂时不可能触发。
 	// 例如「启用观测告警」关闭时，观测类事件不会被产生，勾选它们没有意义。
@@ -178,11 +208,21 @@ const NotificationChannelModal = EasyModal.create(
 			next = [...next, categoryId];
 		}
 		updateDraft("events", next);
+		// 整类订阅会覆盖分类下的可选规则；取消时一并关闭它们。
+		syncRulesForCategory(members, checked);
 	};
 
 	// 单个事件是否已勾选：直接勾选或所属分类已整体订阅。
 	const eventChecked = (event: NotificationEventSpec) =>
 		(draft.events || []).includes(event.id) || categorySelected(event.category);
+
+	// 分类整选时，把该分类下的可选规则一并启用；
+	// 取消整选时关闭它们，避免留下「订阅没了但规则还开着」的悬空状态。
+	function syncRulesForCategory(members: NotificationEventSpec[], checked: boolean) {
+		for (const event of members) {
+			syncRuleForEvent(event.id, checked);
+		}
+	}
 
 	const severityClass = (severity: string) => {
 		switch (severity) {
@@ -427,6 +467,8 @@ const NotificationChannelModal = EasyModal.create(
 									</label>
 									<div className="row ps-4">
 										{group.events.map((event) => {
+											// 可选规则（错误率/延迟）不再禁用：勾选会自动启用规则并展开阈值，
+											// 这才是「配置时一次性配完」的合理路径。
 											const gate = eventGate(event);
 											return (
 												<div className="col-md-6" key={event.id}>
@@ -440,9 +482,7 @@ const NotificationChannelModal = EasyModal.create(
 															className="form-check-input"
 															type="checkbox"
 															checked={eventChecked(event)}
-															disabled={
-																categorySelected(event.category) || !!gate
-															}
+															disabled={categorySelected(event.category)}
 															onChange={() => toggleEvent(event.id)}
 														/>
 														<span
@@ -456,18 +496,24 @@ const NotificationChannelModal = EasyModal.create(
 															</span>
 														</span>
 													</label>
+													{/* 勾选该事件时，就地显示它需要的阈值。 */}
+													{eventChecked(event) && eventNeedsThreshold(event.id) ? (
+														<div className="ps-4 pb-2">
+															<ThresholdForEvent
+																eventId={event.id}
+																cfg={alertCfg}
+																onChange={updateAlertThreshold}
+															/>
+														</div>
+													) : null}
 												</div>
 											);
 										})}
 									</div>
+									{/* 未启用的可选规则：勾选即自动启用，这里只作说明。 */}
 									{groupGates.map((gate) => (
-										<div className="alert alert-warning py-1 px-2 mt-2 mb-0 small" key={gate.label}>
-											{gate.hint}
-											{gate.settingsUrl ? (
-												<a className="ms-1" href={gate.settingsUrl}>
-													去设置
-												</a>
-											) : null}
+										<div className="alert alert-info py-1 px-2 mt-2 mb-0 small" key={gate.label}>
+											勾选「{gate.label}」相关事件会自动启用该规则，并展开阈值配置。
 										</div>
 									))}
 								</div>
@@ -475,7 +521,7 @@ const NotificationChannelModal = EasyModal.create(
 						})}
 						<small className="text-muted">
 							不勾选任何类型表示接收全部推送；勾选「整类订阅」会接收该分类下的所有消息（含后续新增）。
-							灰色项依赖「观测告警」开关，开关关闭时不会产生消息。
+							灰色项对应的规则当前未启用，勾选不会产生消息。
 						</small>
 					</div>
 				</Modal.Body>

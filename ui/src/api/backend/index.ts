@@ -1,3 +1,4 @@
+export * from "./alertThresholds";
 export * from "./checkDomainMonitor";
 export * from "./checkDynamicDNSItem";
 export * from "./checkVersion";

@@ -375,11 +375,11 @@ func recoverySignalFor(key string) (alertSignal, bool) {
 }
 
 // runAlertEvaluation 执行一轮巡检：采集 → 识别 → 状态迁移 → 推送。
+//
+// 检测（采集与状态迁移）始终运行，保证运行观测页面能看到真实异常；
+// Enabled 只决定识别出的异常是否推送出去。
 func runAlertEvaluation() {
 	thresholds := currentAlertThresholds()
-	if !thresholds.Enabled {
-		return
-	}
 	now := time.Now()
 	overview := collectObservabilityOverview(now)
 	signals := evaluateAlertSignals(overview, thresholds)
@@ -387,7 +387,13 @@ func runAlertEvaluation() {
 	if len(transitions) == 0 {
 		return
 	}
+	// 状态始终落盘：即使当前关闭推送，状态机也要继续跟踪，
+	// 否则重新打开推送时会把历史异常当成新异常推一遍。
 	alertStates.save()
+
+	if !thresholds.Enabled {
+		return
+	}
 
 	for _, transition := range transitions {
 		signal := transition.Signal

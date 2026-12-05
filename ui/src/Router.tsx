@@ -27,7 +27,6 @@ const DomainMonitor = lazy(() => import("src/pages/Nginx/DomainMonitor"));
 const ErrorResponseTemplates = lazy(() => import("src/pages/Nginx/ErrorResponseTemplates"));
 const HeaderPolicyTemplates = lazy(() => import("src/pages/Nginx/HeaderPolicyTemplates"));
 const Observability = lazy(() => import("src/pages/Nginx/Observability"));
-const ObservabilityAlerts = lazy(() => import("src/pages/Nginx/Observability/Alerts"));
 const WakeOnLan = lazy(() => import("src/pages/WakeOnLan"));
 const Settings = lazy(() => import("src/pages/Settings"));
 const CredentialSettings = lazy(() => import("src/pages/Settings/Credentials"));
@@ -76,7 +75,11 @@ function Router() {
 							<Route path="/caddy/error-response-templates" element={<ErrorResponseTemplates />} />
 							<Route path="/caddy/header-policy-templates" element={<HeaderPolicyTemplates />} />
 							<Route path="/caddy/observability" element={<Observability />} />
-							<Route path="/caddy/observability/alerts" element={<ObservabilityAlerts />} />
+							{/* 告警阈值已并入推送通知页，旧链接重定向过去。 */}
+							<Route
+								path="/caddy/observability/alerts"
+								element={<Navigate to="/settings/notifications" replace />}
+							/>
 							<Route path="/nginx/proxy" element={<Navigate to="/caddy/proxy" replace />} />
 							<Route path="/nginx/static" element={<Navigate to="/caddy/static" replace />} />
 							<Route path="/nginx/redirection" element={<Navigate to="/caddy/redirection" replace />} />
