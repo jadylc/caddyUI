@@ -387,6 +387,8 @@ type AutheliaConfig struct {
 
 type SystemSettings struct {
 	ACMEContactEmail string `json:"acme_contact_email"`
+	// ObservabilityAlerts 是观测告警阈值配置，详见 settings.go。
+	ObservabilityAlerts AlertThresholds `json:"observability_alerts"`
 }
 
 type AuthentikConfig struct {
@@ -530,6 +532,8 @@ func main() {
 	go listenDDNSLogs()
 	go runDynamicDNSStatusLoop()
 	go runDomainMonitorLoop()
+	// 观测告警巡检：定期评估运行观测数据，异常时推送通知。
+	go runObservabilityAlertLoop()
 	log.Fatal(http.ListenAndServe(listen, mux))
 }
 
@@ -12158,11 +12162,20 @@ func loadSystemSettings() (SystemSettings, error) {
 	if cfg.ACMEContactEmail == "" {
 		cfg.ACMEContactEmail = fmt.Sprintf("noreply-%s@localhost", randomHex(8))
 	}
+	// 旧配置没有 observability_alerts，这里补齐默认值并刷新阈值缓存。
+	cfg.ObservabilityAlerts = normalizeAlertThresholds(cfg.ObservabilityAlerts)
+	setAlertThresholdsCache(cfg.ObservabilityAlerts)
 	return cfg, nil
 }
 
 func saveSystemSettings(cfg SystemSettings) error {
-	return saveJSONFile(settingsPath, cfg)
+	cfg.ObservabilityAlerts = normalizeAlertThresholds(cfg.ObservabilityAlerts)
+	if err := saveJSONFile(settingsPath, cfg); err != nil {
+		return err
+	}
+	// 保存成功后立即刷新缓存，让新阈值对运行中的巡检生效。
+	setAlertThresholdsCache(cfg.ObservabilityAlerts)
+	return nil
 }
 
 func settingsHandler(w http.ResponseWriter, r *http.Request) {
@@ -12180,10 +12193,18 @@ func settingsHandler(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "bad json: "+err.Error(), http.StatusBadRequest)
 			return
 		}
+		// 观测告警阈值是面向用户的配置项，保存前做严格校验。
+		// 注意这里校验的是请求原始值（只补零值字段），不能用 normalize
+		// 的钳制结果，否则越界输入会被悄悄改成合法值而用户毫无感知。
+		if err := validateAlertThresholds(fillAlertThresholdsZeroValues(cfg.ObservabilityAlerts)); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 		if err := saveSystemSettings(cfg); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		cfg.ObservabilityAlerts = normalizeAlertThresholds(cfg.ObservabilityAlerts)
 		writeJSON(w, http.StatusOK, cfg)
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -13546,7 +13567,8 @@ func collectObservabilityOverview(now time.Time) observabilityOverview {
 	overview.RecentErrors = limitObservabilityLogEvents(allErrors, 20)
 
 	// 运行时要能看出「配错」而不只是「不健康」：健康检查持续失败 = 可能路径配错。
-	overview.HealthAlerts = buildHealthCheckAlerts(runtimeErrors, healthCheckAlertMinCount)
+	// 阈值来自系统设置，用户可在界面调整。
+	overview.HealthAlerts = buildHealthCheckAlerts(runtimeErrors, healthCheckAlertMinCountValue())
 	// 配置层面的可疑项（含历史遗留配置，它们不会走保存校验）。
 	if len(sites) > 0 {
 		overview.Warnings = append(overview.Warnings, siteHealthCheckWarnings(sites)...)
@@ -13554,7 +13576,7 @@ func collectObservabilityOverview(now time.Time) observabilityOverview {
 	// 日志体积异常是「错误日志堆积」最直接的后果，一并暴露。
 	if size, sizeErr := logFileSizeBytes(); sizeErr == nil {
 		overview.LogFileSizeBytes = size
-		if size >= logFileSizeWarnBytes {
+		if size >= effectiveLogSizeWarnBytes() {
 			overview.Warnings = append(overview.Warnings, fmt.Sprintf(
 				"caddy.log 已达 %.1f MB，建议截断或配置日志轮转，避免磁盘占用与读取开销持续增长",
 				float64(size)/(1<<20)))
@@ -13919,10 +13941,17 @@ func auditSiteHealthChecks() {
 	}
 }
 
-// logFileSizeWarnBytes 是 caddy.log 的体积告警阈值。
-// 日志被健康检查失败或公网扫描灌大后，磁盘与读取开销都会持续增长。
-// 声明为变量以便测试注入更小的阈值。
-var logFileSizeWarnBytes = int64(64 << 20) // 64MB
+// logFileSizeWarnBytesOverride 允许测试注入更小的阈值；零值表示未注入。
+// 生产环境的阈值来自系统设置（见 settings.go 的 LogSizeWarnMB）。
+var logFileSizeWarnBytesOverride int64
+
+// effectiveLogSizeWarnBytes 返回实际生效的日志体积告警阈值（字节）。
+func effectiveLogSizeWarnBytes() int64 {
+	if logFileSizeWarnBytesOverride > 0 {
+		return logFileSizeWarnBytesOverride
+	}
+	return logSizeWarnBytes()
+}
 
 func logFileSizeBytes() (int64, error) {
 	info, err := os.Stat(logFile)
@@ -13935,7 +13964,7 @@ func logFileSizeBytes() (int64, error) {
 // warnIfLogFileTooLarge 启动时提示日志体积异常，让管理员能及时截断或加轮转。
 func warnIfLogFileTooLarge() {
 	size, err := logFileSizeBytes()
-	if err != nil || size < logFileSizeWarnBytes {
+	if err != nil || size < effectiveLogSizeWarnBytes() {
 		return
 	}
 	log.Printf("warn: caddy.log 已达 %.1f MB，建议截断（: > %s）并配置日志轮转，"+
@@ -13951,8 +13980,9 @@ var healthCheckFailureSignatures = []string{
 	"failed health check",
 }
 
-// healthCheckAlertMinCount 是生成告警所需的最少失败次数，避免偶发失败刷屏。
-const healthCheckAlertMinCount = 3
+// healthCheckAlertMinCountDefault 是生成告警所需最少失败次数的默认值。
+// 运行期实际阈值来自系统设置（见 settings.go 的 healthCheckAlertMinCountValue）。
+const healthCheckAlertMinCountDefault = 3
 
 func isHealthCheckFailureMessage(message string) bool {
 	lower := strings.ToLower(message)

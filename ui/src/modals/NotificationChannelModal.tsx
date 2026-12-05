@@ -4,6 +4,7 @@ import Alert from "react-bootstrap/Alert";
 import Modal from "react-bootstrap/Modal";
 import {
 	createNotificationChannel,
+	type NotificationCategory,
 	type NotificationChannel,
 	type NotificationEventSpec,
 	updateNotificationChannel,
@@ -49,6 +50,8 @@ const needsChatID = (type: string) => type === "telegram";
 interface ShowProps {
 	channel?: NotificationChannel;
 	events: NotificationEventSpec[];
+	// categories 由后端下发，用于分组展示；缺失时回退为平铺列表。
+	categories?: NotificationCategory[];
 	onSaved?: () => void | Promise<void>;
 }
 
@@ -65,7 +68,8 @@ const initialChannel = (channel?: NotificationChannel): NotificationChannel => (
 	enabled: channel?.enabled ?? true,
 });
 
-const NotificationChannelModal = EasyModal.create(({ visible, remove, channel, events, onSaved }: Props) => {
+const NotificationChannelModal = EasyModal.create(
+	({ visible, remove, channel, events, categories, onSaved }: Props) => {
 	const { handleClose, showConfirm, handleConfirm, handleCancel, dirtyRef } = useConfirmClose(remove);
 	const [draft, setDraft] = useState<NotificationChannel>(() => initialChannel(channel));
 	const [saving, setSaving] = useState(false);
@@ -99,6 +103,82 @@ const NotificationChannelModal = EasyModal.create(({ visible, remove, channel, e
 				? selectedEvents.filter((item) => item !== event)
 				: [...selectedEvents, event],
 		);
+	};
+
+	// 按分类分组事件；无分类信息时回退为一个「全部消息」组，保持旧行为。
+	const groupedEvents = (() => {
+		const groups: Array<{ id: string; name: string; events: NotificationEventSpec[] }> = [];
+		const byId = new Map<string, NotificationEventSpec[]>();
+		for (const event of events) {
+			const category = event.category || "system";
+			if (!byId.has(category)) {
+				byId.set(category, []);
+			}
+			const list = byId.get(category);
+			if (list) {
+				list.push(event);
+			}
+		}
+		const ordered = categories?.length
+			? categories
+			: Array.from(byId.keys()).map((id) => ({ id, name: id }));
+		for (const category of ordered) {
+			const list = byId.get(category.id);
+			if (list?.length) {
+				groups.push({ id: category.id, name: category.name, events: list });
+			}
+		}
+		// 兜底：未在 categories 中声明但出现在事件里的分类。
+		for (const [id, list] of byId) {
+			if (!ordered.some((category) => category.id === id)) {
+				groups.push({ id, name: id, events: list });
+			}
+		}
+		return groups;
+	})();
+
+	// 某分类是否整体订阅（以分类 ID 形式存在 events 里）。
+	const categorySelected = (categoryId: string) => (draft.events || []).includes(categoryId);
+
+	// 分类勾选：选中时写入分类 ID 并清掉该类下的单个事件，保持配置简洁。
+	const toggleCategory = (categoryId: string, members: NotificationEventSpec[], checked: boolean) => {
+		const memberIds = new Set(members.map((event) => event.id));
+		let next = (draft.events || []).filter(
+			(item) => item !== categoryId && !memberIds.has(item),
+		);
+		if (checked) {
+			next = [...next, categoryId];
+		}
+		updateDraft("events", next);
+	};
+
+	// 单个事件是否已勾选：直接勾选或所属分类已整体订阅。
+	const eventChecked = (event: NotificationEventSpec) =>
+		(draft.events || []).includes(event.id) || categorySelected(event.category);
+
+	const severityClass = (severity: string) => {
+		switch (severity) {
+			case "critical":
+				return "bg-red-lt text-red";
+			case "warning":
+				return "bg-yellow-lt text-yellow";
+			case "recovery":
+				return "bg-green-lt text-green";
+			default:
+				return "bg-secondary-lt text-secondary";
+		}
+	};
+	const severityLabel = (severity: string) => {
+		switch (severity) {
+			case "critical":
+				return "紧急";
+			case "warning":
+				return "警告";
+			case "recovery":
+				return "恢复";
+			default:
+				return "信息";
+		}
 	};
 
 	const save = async () => {
@@ -292,22 +372,54 @@ const NotificationChannelModal = EasyModal.create(({ visible, remove, channel, e
 					</div>
 					<div className="mt-3">
 						<div className="form-label">消息类型</div>
-						<div className="row">
-							{events.map((event) => (
-								<div className="col-md-4" key={event.id}>
-									<label className="form-check" title={event.description}>
-										<input
-											className="form-check-input"
-											type="checkbox"
-											checked={(draft.events || []).includes(event.id)}
-											onChange={() => toggleEvent(event.id)}
-										/>
-										<span className="form-check-label">{event.name}</span>
-									</label>
+						{groupedEvents.map((group) => (
+							<div className="border rounded mb-2 p-2" key={group.id}>
+								<label className="form-check mb-2">
+									<input
+										className="form-check-input"
+										type="checkbox"
+										checked={categorySelected(group.id)}
+										onChange={(event) =>
+											toggleCategory(group.id, group.events, event.target.checked)
+										}
+									/>
+									<span className="form-check-label fw-semibold">
+										整类订阅：{group.name}
+									</span>
+								</label>
+								<div className="row ps-4">
+									{group.events.map((event) => (
+										<div className="col-md-6" key={event.id}>
+											<label
+												className="form-check"
+												title={event.description}
+												htmlFor={`notify-event-${event.id}`}
+											>
+												<input
+													id={`notify-event-${event.id}`}
+													className="form-check-input"
+													type="checkbox"
+													checked={eventChecked(event)}
+													disabled={categorySelected(event.category)}
+													onChange={() => toggleEvent(event.id)}
+												/>
+												<span className="form-check-label">
+													{event.name}
+													<span
+														className={`badge ms-1 ${severityClass(event.severity)}`}
+													>
+														{severityLabel(event.severity)}
+													</span>
+												</span>
+											</label>
+										</div>
+									))}
 								</div>
-							))}
-						</div>
-						<small className="text-muted">不勾选任何类型表示接收全部推送。</small>
+							</div>
+						))}
+						<small className="text-muted">
+							不勾选任何类型表示接收全部推送；勾选「整类订阅」会接收该分类下的所有消息（含后续新增）。
+						</small>
 					</div>
 				</Modal.Body>
 				<Modal.Footer>
@@ -322,6 +434,7 @@ const NotificationChannelModal = EasyModal.create(({ visible, remove, channel, e
 		</Modal>
 		<ConfirmDiscardModal show={showConfirm} onConfirm={handleConfirm} onCancel={handleCancel} />
 	</>);
-});
+	},
+);
 
 export { showNotificationChannelModal };

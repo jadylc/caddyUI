@@ -29,6 +29,34 @@ const (
 	notificationEventCertificateRenewed     = "certificate_renewed"
 	notificationEventCertificateRenewFailed = "certificate_renew_failed"
 	notificationEventTest                   = "test"
+
+	// 观测类事件（由运行观测巡检触发）。
+	notificationEventUpstreamUnhealthy    = "upstream_unhealthy"
+	notificationEventUpstreamRecovered    = "upstream_recovered"
+	notificationEventHealthCheckMisconfig = "health_check_misconfigured"
+	notificationEventReloadFailed         = "reload_failed"
+	notificationEventLogSizeExceeded      = "log_size_exceeded"
+	notificationEventErrorRateSpike       = "error_rate_spike"
+	notificationEventLatencySpike         = "latency_spike"
+)
+
+// 事件分类。订阅时既可指定单个事件 ID，也可指定整个分类。
+const (
+	notificationCategoryDomain      = "domain"
+	notificationCategoryCertificate = "certificate"
+	notificationCategoryDNS         = "dns"
+	notificationCategoryMonitor     = "monitor"
+	notificationCategoryUpstream    = "upstream"
+	notificationCategoryRuntime     = "runtime"
+	notificationCategorySystem      = "system"
+)
+
+// 事件级别。recovery 用于恢复正常，critical 可穿透免打扰时段。
+const (
+	notificationSeverityInfo     = "info"
+	notificationSeverityWarning  = "warning"
+	notificationSeverityCritical = "critical"
+	notificationSeverityRecovery = "recovery"
 )
 
 type notificationChannel struct {
@@ -56,22 +84,73 @@ type notificationEventSpec struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
+	// Category 允许订阅时按整类勾选（如 "domain"）。
+	Category string `json:"category"`
+	// Severity 决定展示样式与免打扰穿透规则。
+	Severity string `json:"severity"`
+}
+
+// notificationCategories 是分类的中文名，供前端分组展示与订阅。
+var notificationCategories = []struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}{
+	{notificationCategoryDomain, "域名与到期"},
+	{notificationCategoryCertificate, "证书"},
+	{notificationCategoryDNS, "DNS 解析"},
+	{notificationCategoryMonitor, "域名监控"},
+	{notificationCategoryUpstream, "上游健康"},
+	{notificationCategoryRuntime, "运行观测"},
+	{notificationCategorySystem, "系统"},
 }
 
 var notificationEventSpecs = []notificationEventSpec{
-	{notificationEventDomainExpiring, "域名即将到期", "域名到达配置的提前提醒天数"},
-	{notificationEventDomainExpired, "域名已过期", "域名注册到期时间已经过去"},
-	{notificationEventDomainRenewSuccess, "域名续期成功", "域名商 API 手动或自动续期成功"},
-	{notificationEventDomainRenewFailed, "域名续期失败", "域名商 API 手动或自动续期失败"},
-	{notificationEventDomainCheckFailed, "域名到期检查失败", "RDAP 或注册商 API 检查失败"},
-	{notificationEventSSLExpiring, "证书即将到期", "证书到达监控告警阈值"},
-	{notificationEventSSLExpired, "证书已过期", "证书有效期已经过去"},
-	{notificationEventSSLCheckFailed, "证书检查失败", "TLS 探测或证书校验失败"},
-	{notificationEventDNSCheckFailed, "DNS 检查失败", "DNS 解析失败"},
-	{notificationEventMonitorFailed, "监控异常", "域名监控整体状态从非错误变为错误"},
-	{notificationEventMonitorRecovered, "监控恢复", "域名监控整体状态从错误恢复"},
-	{notificationEventCertificateRenewed, "证书签发/续期成功", "Caddy 获得证书成功"},
-	{notificationEventCertificateRenewFailed, "证书签发/续期失败", "Caddy 证书申请或续期失败"},
+	// 域名
+	{notificationEventDomainExpiring, "域名即将到期", "域名到达配置的提前提醒天数", notificationCategoryDomain, notificationSeverityWarning},
+	{notificationEventDomainExpired, "域名已过期", "域名注册到期时间已经过去", notificationCategoryDomain, notificationSeverityCritical},
+	{notificationEventDomainRenewSuccess, "域名续期成功", "域名商 API 手动或自动续期成功", notificationCategoryDomain, notificationSeverityInfo},
+	{notificationEventDomainRenewFailed, "域名续期失败", "域名商 API 手动或自动续期失败", notificationCategoryDomain, notificationSeverityCritical},
+	{notificationEventDomainCheckFailed, "域名到期检查失败", "RDAP 或注册商 API 检查失败", notificationCategoryDomain, notificationSeverityWarning},
+	// 证书
+	{notificationEventSSLExpiring, "证书即将到期", "证书到达监控告警阈值", notificationCategoryCertificate, notificationSeverityWarning},
+	{notificationEventSSLExpired, "证书已过期", "证书有效期已经过去", notificationCategoryCertificate, notificationSeverityCritical},
+	{notificationEventSSLCheckFailed, "证书检查失败", "TLS 探测或证书校验失败", notificationCategoryCertificate, notificationSeverityWarning},
+	{notificationEventCertificateRenewed, "证书签发/续期成功", "Caddy 获得证书成功", notificationCategoryCertificate, notificationSeverityInfo},
+	{notificationEventCertificateRenewFailed, "证书签发/续期失败", "Caddy 证书申请或续期失败", notificationCategoryCertificate, notificationSeverityCritical},
+	// DNS
+	{notificationEventDNSCheckFailed, "DNS 检查失败", "DNS 解析失败", notificationCategoryDNS, notificationSeverityWarning},
+	// 域名监控
+	{notificationEventMonitorFailed, "监控异常", "域名监控整体状态从非错误变为错误", notificationCategoryMonitor, notificationSeverityCritical},
+	{notificationEventMonitorRecovered, "监控恢复", "域名监控整体状态从错误恢复", notificationCategoryMonitor, notificationSeverityRecovery},
+	// 上游健康（观测）
+	{notificationEventUpstreamUnhealthy, "上游不健康", "主动健康检查判定上游不可用", notificationCategoryUpstream, notificationSeverityCritical},
+	{notificationEventUpstreamRecovered, "上游恢复", "上游重新通过健康检查", notificationCategoryUpstream, notificationSeverityRecovery},
+	{notificationEventHealthCheckMisconfig, "健康检查疑似配错", "健康检查持续失败，通常意味着路径配置错误", notificationCategoryUpstream, notificationSeverityWarning},
+	// 运行观测
+	{notificationEventReloadFailed, "配置重载失败", "Caddy 配置重载未成功", notificationCategoryRuntime, notificationSeverityCritical},
+	{notificationEventLogSizeExceeded, "日志体积超限", "caddy.log 超过配置的体积阈值", notificationCategoryRuntime, notificationSeverityWarning},
+	{notificationEventErrorRateSpike, "错误率飙升", "5xx 响应占比超过阈值", notificationCategoryRuntime, notificationSeverityWarning},
+	{notificationEventLatencySpike, "延迟飙升", "P95 响应延迟超过阈值", notificationCategoryRuntime, notificationSeverityWarning},
+	// 系统
+	{notificationEventTest, "测试消息", "推送渠道连通性测试", notificationCategorySystem, notificationSeverityInfo},
+}
+
+// notificationEventSpecByID 按事件 ID 查找规格。
+func notificationEventSpecByID(id string) (notificationEventSpec, bool) {
+	for _, spec := range notificationEventSpecs {
+		if spec.ID == id {
+			return spec, true
+		}
+	}
+	return notificationEventSpec{}, false
+}
+
+// notificationEventSeverity 返回事件级别，未知事件按 info 处理。
+func notificationEventSeverity(event string) string {
+	if spec, ok := notificationEventSpecByID(event); ok {
+		return spec.Severity
+	}
+	return notificationSeverityInfo
 }
 
 func loadNotificationChannels() ([]notificationChannel, error) {
@@ -143,7 +222,11 @@ func notificationChannelsHandler(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		sortByModifiedOnDesc(items, func(item notificationChannel) (string, string) { return item.ModifiedOn, item.CreatedOn })
-		writeJSON(w, http.StatusOK, map[string]any{"channels": items, "events": notificationEventSpecs})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"channels":   items,
+			"events":     notificationEventSpecs,
+			"categories": notificationCategories,
+		})
 	case http.MethodPost:
 		var item notificationChannel
 		if err := json.NewDecoder(r.Body).Decode(&item); err != nil {
@@ -267,13 +350,34 @@ func testNotificationChannel(w http.ResponseWriter, r *http.Request, id int) {
 	http.Error(w, "channel not found", http.StatusNotFound)
 }
 
+// channelAllowsEvent 判断渠道是否订阅了该事件。
+//
+// 订阅列表支持三种写法，完全向后兼容存量配置：
+//   - 空列表：接收全部
+//   - "*" 或 "all"：接收全部
+//   - 事件 ID：只接收该事件
+//   - 分类名（如 "domain"）：接收该分类下所有事件
 func channelAllowsEvent(channel notificationChannel, event string) bool {
 	if len(channel.Events) == 0 {
 		return true
 	}
+	category := ""
+	if spec, ok := notificationEventSpecByID(event); ok {
+		category = spec.Category
+	}
 	for _, value := range channel.Events {
 		value = strings.TrimSpace(value)
-		if value == "*" || value == "all" || value == event {
+		if value == "" {
+			continue
+		}
+		if value == "*" || value == "all" {
+			return true
+		}
+		if value == event {
+			return true
+		}
+		// 分类订阅。
+		if category != "" && value == category {
 			return true
 		}
 	}
@@ -281,6 +385,13 @@ func channelAllowsEvent(channel notificationChannel, event string) bool {
 }
 
 func sendNotification(event string, title string, message string, data map[string]any, dedupeKey string, interval time.Duration) {
+	// 免打扰时段内只放行 critical；配置来自系统设置（见 settings.go）。
+	if withinQuietHours(currentAlertThresholds(), time.Now()) {
+		if notificationEventSeverity(event) != notificationSeverityCritical {
+			log.Printf("notification %s: 处于免打扰时段，已跳过", event)
+			return
+		}
+	}
 	if dedupeKey != "" && !notificationDedupeAllowed(event+":"+dedupeKey, interval) {
 		return
 	}

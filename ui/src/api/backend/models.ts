@@ -367,8 +367,26 @@ export interface AuthentikSettings {
 	copyHeaders: string[];
 }
 
+// AlertThresholds 观测告警阈值，与后端 settings.go 的 AlertThresholds 对应。
+export interface AlertThresholds {
+	enabled: boolean;
+	checkInterval: string;
+	upstreamConfirmSamples: number;
+	healthCheckMinCount: number;
+	logSizeWarnMB: number;
+	errorRateEnabled: boolean;
+	errorRateThreshold: number;
+	errorRateMinRequests: number;
+	latencyEnabled: boolean;
+	latencyThresholdMS: number;
+	quietHoursEnabled: boolean;
+	quietHoursStart: string;
+	quietHoursEnd: string;
+}
+
 export interface SystemSettings {
 	acmeContactEmail: string;
+	observabilityAlerts: AlertThresholds;
 }
 
 export interface ProxyHost {
@@ -690,6 +708,13 @@ export interface NotificationEventSpec {
 	id: string;
 	name: string;
 	description: string;
+	category: string;
+	severity: string;
+}
+
+export interface NotificationCategory {
+	id: string;
+	name: string;
 }
 
 export interface NotificationChannel {
@@ -716,6 +741,7 @@ export interface NotificationChannel {
 export interface NotificationChannelsResponse {
 	channels: NotificationChannel[];
 	events: NotificationEventSpec[];
+	categories?: NotificationCategory[];
 }
 
 export interface CertificateAuthority {

@@ -210,7 +210,7 @@ func TestBuildHealthCheckAlerts(t *testing.T) {
 		{Message: "health check failed: 404", Host: "app.example.com"},
 	}
 
-	alerts := buildHealthCheckAlerts(events, healthCheckAlertMinCount)
+	alerts := buildHealthCheckAlerts(events, healthCheckAlertMinCountDefault)
 
 	byTarget := map[string]observabilityHealthAlert{}
 	for _, a := range alerts {
@@ -282,9 +282,9 @@ func TestObservabilityOverviewIncludesWarnings(t *testing.T) {
 	}
 
 	// 造一个超过阈值的大日志文件（只写必要的量，靠阈值判断）。
-	old := logFileSizeWarnBytes
-	defer func() { logFileSizeWarnBytes = old }()
-	logFileSizeWarnBytes = 1024 // 测试里把阈值调低
+	old := logFileSizeWarnBytesOverride
+	defer func() { logFileSizeWarnBytesOverride = old }()
+	logFileSizeWarnBytesOverride = 1024 // 测试里把阈值调低
 	if err := os.WriteFile(logFile, []byte(strings.Repeat("x\n", 2048)), 0644); err != nil {
 		t.Fatalf("write log error = %v", err)
 	}
