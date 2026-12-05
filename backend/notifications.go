@@ -156,8 +156,8 @@ func notificationGateStates() map[string]map[string]any {
 		notificationGateObservability: {
 			"enabled":      thresholds.Enabled,
 			"label":        "观测告警",
-			"hint":         "在「系统管理 → 系统设置 → 观测告警」中启用后，这些消息才会产生",
-			"settings_url": "/settings/system",
+			"hint":         "在「运行观测 → 告警设置」中启用后，这些消息才会产生",
+			"settings_url": "/caddy/observability/alerts",
 		},
 	}
 }

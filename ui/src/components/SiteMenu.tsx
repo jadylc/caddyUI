@@ -155,9 +155,18 @@ const menuItems: MenuItem[] = [
 		],
 	},
 	{
-		to: "/caddy/observability",
 		icon: IconActivityHeartbeat,
 		label: "observability",
+		items: [
+			{
+				to: "/caddy/observability",
+				label: "observability-overview",
+			},
+			{
+				to: "/caddy/observability/alerts",
+				label: "observability-alerts",
+			},
+		],
 	},
 	{
 		icon: IconLock,
