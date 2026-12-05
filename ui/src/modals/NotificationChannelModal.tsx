@@ -7,6 +7,7 @@ import {
 	type NotificationCategory,
 	type NotificationChannel,
 	type NotificationEventSpec,
+	type NotificationGate,
 	updateNotificationChannel,
 } from "src/api/backend";
 import { Button } from "src/components";
@@ -52,6 +53,8 @@ interface ShowProps {
 	events: NotificationEventSpec[];
 	// categories 由后端下发，用于分组展示；缺失时回退为平铺列表。
 	categories?: NotificationCategory[];
+	// gates 是各开关的当前状态。关闭时对应事件不可选，避免「勾了却收不到」。
+	gates?: Record<string, NotificationGate>;
 	onSaved?: () => void | Promise<void>;
 }
 
@@ -69,7 +72,7 @@ const initialChannel = (channel?: NotificationChannel): NotificationChannel => (
 });
 
 const NotificationChannelModal = EasyModal.create(
-	({ visible, remove, channel, events, categories, onSaved }: Props) => {
+	({ visible, remove, channel, events, categories, gates, onSaved }: Props) => {
 	const { handleClose, showConfirm, handleConfirm, handleCancel, dirtyRef } = useConfirmClose(remove);
 	const [draft, setDraft] = useState<NotificationChannel>(() => initialChannel(channel));
 	const [saving, setSaving] = useState(false);
@@ -103,6 +106,31 @@ const NotificationChannelModal = EasyModal.create(
 				? selectedEvents.filter((item) => item !== event)
 				: [...selectedEvents, event],
 		);
+	};
+
+	// 事件是否因开关关闭而暂时不可能触发。
+	// 例如「启用观测告警」关闭时，观测类事件不会被产生，勾选它们没有意义。
+	const eventGate = (event: NotificationEventSpec): NotificationGate | null => {
+		if (!event.gatedBy) {
+			return null;
+		}
+		const gate = gates?.[event.gatedBy];
+		if (!gate || gate.enabled) {
+			return null;
+		}
+		return gate;
+	};
+
+	// 某分类下是否所有事件都被 gate 关闭（用于整类订阅的提示）。
+	const categoryGates = (members: NotificationEventSpec[]) => {
+		const found: NotificationGate[] = [];
+		for (const event of members) {
+			const gate = eventGate(event);
+			if (gate && !found.some((item) => item.label === gate.label)) {
+				found.push(gate);
+			}
+		}
+		return found;
 	};
 
 	// 按分类分组事件；无分类信息时回退为一个「全部消息」组，保持旧行为。
@@ -372,53 +400,82 @@ const NotificationChannelModal = EasyModal.create(
 					</div>
 					<div className="mt-3">
 						<div className="form-label">消息类型</div>
-						{groupedEvents.map((group) => (
-							<div className="border rounded mb-2 p-2" key={group.id}>
-								<label className="form-check mb-2">
-									<input
-										className="form-check-input"
-										type="checkbox"
-										checked={categorySelected(group.id)}
-										onChange={(event) =>
-											toggleCategory(group.id, group.events, event.target.checked)
-										}
-									/>
-									<span className="form-check-label fw-semibold">
-										整类订阅：{group.name}
-									</span>
-								</label>
-								<div className="row ps-4">
-									{group.events.map((event) => (
-										<div className="col-md-6" key={event.id}>
-											<label
-												className="form-check"
-												title={event.description}
-												htmlFor={`notify-event-${event.id}`}
-											>
-												<input
-													id={`notify-event-${event.id}`}
-													className="form-check-input"
-													type="checkbox"
-													checked={eventChecked(event)}
-													disabled={categorySelected(event.category)}
-													onChange={() => toggleEvent(event.id)}
-												/>
-												<span className="form-check-label">
-													{event.name}
-													<span
-														className={`badge ms-1 ${severityClass(event.severity)}`}
-													>
-														{severityLabel(event.severity)}
-													</span>
+						{groupedEvents.map((group) => {
+							const groupGates = categoryGates(group.events);
+							// 整类里若存在被 gate 关闭的事件，仍允许整类订阅其余事件，
+							// 但用提示说明其中一部分当前不会产生。
+							const disabledCount = group.events.filter((event) => eventGate(event)).length;
+							return (
+								<div className="border rounded mb-2 p-2" key={group.id}>
+									<label className="form-check mb-2">
+										<input
+											className="form-check-input"
+											type="checkbox"
+											checked={categorySelected(group.id)}
+											onChange={(event) =>
+												toggleCategory(group.id, group.events, event.target.checked)
+											}
+										/>
+										<span className="form-check-label fw-semibold">
+											整类订阅：{group.name}
+											{disabledCount > 0 ? (
+												<span className="badge bg-secondary-lt ms-1">
+													{disabledCount} 项暂不可用
 												</span>
-											</label>
+											) : null}
+										</span>
+									</label>
+									<div className="row ps-4">
+										{group.events.map((event) => {
+											const gate = eventGate(event);
+											return (
+												<div className="col-md-6" key={event.id}>
+													<label
+														className="form-check"
+														title={gate ? gate.hint : event.description}
+														htmlFor={`notify-event-${event.id}`}
+													>
+														<input
+															id={`notify-event-${event.id}`}
+															className="form-check-input"
+															type="checkbox"
+															checked={eventChecked(event)}
+															disabled={
+																categorySelected(event.category) || !!gate
+															}
+															onChange={() => toggleEvent(event.id)}
+														/>
+														<span
+															className={`form-check-label${gate ? " text-muted" : ""}`}
+														>
+															{event.name}
+															<span
+																className={`badge ms-1 ${severityClass(event.severity)}`}
+															>
+																{severityLabel(event.severity)}
+															</span>
+														</span>
+													</label>
+												</div>
+											);
+										})}
+									</div>
+									{groupGates.map((gate) => (
+										<div className="alert alert-warning py-1 px-2 mt-2 mb-0 small" key={gate.label}>
+											{gate.hint}
+											{gate.settingsUrl ? (
+												<a className="ms-1" href={gate.settingsUrl}>
+													去设置
+												</a>
+											) : null}
 										</div>
 									))}
 								</div>
-							</div>
-						))}
+							);
+						})}
 						<small className="text-muted">
 							不勾选任何类型表示接收全部推送；勾选「整类订阅」会接收该分类下的所有消息（含后续新增）。
+							灰色项依赖「观测告警」开关，开关关闭时不会产生消息。
 						</small>
 					</div>
 				</Modal.Body>

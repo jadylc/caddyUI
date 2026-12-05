@@ -710,11 +710,21 @@ export interface NotificationEventSpec {
 	description: string;
 	category: string;
 	severity: string;
+	// gatedBy 非空时，该事件受同名开关控制；开关关闭时不会产生消息。
+	gatedBy?: string;
 }
 
 export interface NotificationCategory {
 	id: string;
 	name: string;
+}
+
+// NotificationGate 表示一个控制事件是否可能产生的开关状态。
+export interface NotificationGate {
+	enabled: boolean;
+	label: string;
+	hint: string;
+	settingsUrl?: string;
 }
 
 export interface NotificationChannel {
@@ -742,6 +752,7 @@ export interface NotificationChannelsResponse {
 	channels: NotificationChannel[];
 	events: NotificationEventSpec[];
 	categories?: NotificationCategory[];
+	gates?: Record<string, NotificationGate>;
 }
 
 export interface CertificateAuthority {

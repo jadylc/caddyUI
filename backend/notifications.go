@@ -88,7 +88,14 @@ type notificationEventSpec struct {
 	Category string `json:"category"`
 	// Severity 决定展示样式与免打扰穿透规则。
 	Severity string `json:"severity"`
+	// GatedBy 表示该事件是否受系统设置里的某个开关控制。
+	// 目前只有观测告警（observability）受「启用观测告警」总开关控制；
+	// 为空表示事件始终可能产生。
+	GatedBy string `json:"gated_by,omitempty"`
 }
+
+// notificationGateObservability 对应系统设置里的「启用观测告警」开关。
+const notificationGateObservability = "observability"
 
 // notificationCategories 是分类的中文名，供前端分组展示与订阅。
 var notificationCategories = []struct {
@@ -104,35 +111,55 @@ var notificationCategories = []struct {
 	{notificationCategorySystem, "系统"},
 }
 
+// notificationEventSpecs 事件注册表。
+//
+// 用命名字段而非位置式字面量：新增维度（如这次的 GatedBy）时
+// 不必回头修改每一条，也不会因为漏填而编译失败。
 var notificationEventSpecs = []notificationEventSpec{
 	// 域名
-	{notificationEventDomainExpiring, "域名即将到期", "域名到达配置的提前提醒天数", notificationCategoryDomain, notificationSeverityWarning},
-	{notificationEventDomainExpired, "域名已过期", "域名注册到期时间已经过去", notificationCategoryDomain, notificationSeverityCritical},
-	{notificationEventDomainRenewSuccess, "域名续期成功", "域名商 API 手动或自动续期成功", notificationCategoryDomain, notificationSeverityInfo},
-	{notificationEventDomainRenewFailed, "域名续期失败", "域名商 API 手动或自动续期失败", notificationCategoryDomain, notificationSeverityCritical},
-	{notificationEventDomainCheckFailed, "域名到期检查失败", "RDAP 或注册商 API 检查失败", notificationCategoryDomain, notificationSeverityWarning},
+	{ID: notificationEventDomainExpiring, Name: "域名即将到期", Description: "域名到达配置的提前提醒天数", Category: notificationCategoryDomain, Severity: notificationSeverityWarning},
+	{ID: notificationEventDomainExpired, Name: "域名已过期", Description: "域名注册到期时间已经过去", Category: notificationCategoryDomain, Severity: notificationSeverityCritical},
+	{ID: notificationEventDomainRenewSuccess, Name: "域名续期成功", Description: "域名商 API 手动或自动续期成功", Category: notificationCategoryDomain, Severity: notificationSeverityInfo},
+	{ID: notificationEventDomainRenewFailed, Name: "域名续期失败", Description: "域名商 API 手动或自动续期失败", Category: notificationCategoryDomain, Severity: notificationSeverityCritical},
+	{ID: notificationEventDomainCheckFailed, Name: "域名到期检查失败", Description: "RDAP 或注册商 API 检查失败", Category: notificationCategoryDomain, Severity: notificationSeverityWarning},
 	// 证书
-	{notificationEventSSLExpiring, "证书即将到期", "证书到达监控告警阈值", notificationCategoryCertificate, notificationSeverityWarning},
-	{notificationEventSSLExpired, "证书已过期", "证书有效期已经过去", notificationCategoryCertificate, notificationSeverityCritical},
-	{notificationEventSSLCheckFailed, "证书检查失败", "TLS 探测或证书校验失败", notificationCategoryCertificate, notificationSeverityWarning},
-	{notificationEventCertificateRenewed, "证书签发/续期成功", "Caddy 获得证书成功", notificationCategoryCertificate, notificationSeverityInfo},
-	{notificationEventCertificateRenewFailed, "证书签发/续期失败", "Caddy 证书申请或续期失败", notificationCategoryCertificate, notificationSeverityCritical},
+	{ID: notificationEventSSLExpiring, Name: "证书即将到期", Description: "证书到达监控告警阈值", Category: notificationCategoryCertificate, Severity: notificationSeverityWarning},
+	{ID: notificationEventSSLExpired, Name: "证书已过期", Description: "证书有效期已经过去", Category: notificationCategoryCertificate, Severity: notificationSeverityCritical},
+	{ID: notificationEventSSLCheckFailed, Name: "证书检查失败", Description: "TLS 探测或证书校验失败", Category: notificationCategoryCertificate, Severity: notificationSeverityWarning},
+	{ID: notificationEventCertificateRenewed, Name: "证书签发/续期成功", Description: "Caddy 获得证书成功", Category: notificationCategoryCertificate, Severity: notificationSeverityInfo},
+	{ID: notificationEventCertificateRenewFailed, Name: "证书签发/续期失败", Description: "Caddy 证书申请或续期失败", Category: notificationCategoryCertificate, Severity: notificationSeverityCritical},
 	// DNS
-	{notificationEventDNSCheckFailed, "DNS 检查失败", "DNS 解析失败", notificationCategoryDNS, notificationSeverityWarning},
+	{ID: notificationEventDNSCheckFailed, Name: "DNS 检查失败", Description: "DNS 解析失败", Category: notificationCategoryDNS, Severity: notificationSeverityWarning},
 	// 域名监控
-	{notificationEventMonitorFailed, "监控异常", "域名监控整体状态从非错误变为错误", notificationCategoryMonitor, notificationSeverityCritical},
-	{notificationEventMonitorRecovered, "监控恢复", "域名监控整体状态从错误恢复", notificationCategoryMonitor, notificationSeverityRecovery},
-	// 上游健康（观测）
-	{notificationEventUpstreamUnhealthy, "上游不健康", "主动健康检查判定上游不可用", notificationCategoryUpstream, notificationSeverityCritical},
-	{notificationEventUpstreamRecovered, "上游恢复", "上游重新通过健康检查", notificationCategoryUpstream, notificationSeverityRecovery},
-	{notificationEventHealthCheckMisconfig, "健康检查疑似配错", "健康检查持续失败，通常意味着路径配置错误", notificationCategoryUpstream, notificationSeverityWarning},
-	// 运行观测
-	{notificationEventReloadFailed, "配置重载失败", "Caddy 配置重载未成功", notificationCategoryRuntime, notificationSeverityCritical},
-	{notificationEventLogSizeExceeded, "日志体积超限", "caddy.log 超过配置的体积阈值", notificationCategoryRuntime, notificationSeverityWarning},
-	{notificationEventErrorRateSpike, "错误率飙升", "5xx 响应占比超过阈值", notificationCategoryRuntime, notificationSeverityWarning},
-	{notificationEventLatencySpike, "延迟飙升", "P95 响应延迟超过阈值", notificationCategoryRuntime, notificationSeverityWarning},
+	{ID: notificationEventMonitorFailed, Name: "监控异常", Description: "域名监控整体状态从非错误变为错误", Category: notificationCategoryMonitor, Severity: notificationSeverityCritical},
+	{ID: notificationEventMonitorRecovered, Name: "监控恢复", Description: "域名监控整体状态从错误恢复", Category: notificationCategoryMonitor, Severity: notificationSeverityRecovery},
+	// 上游健康（受观测告警总开关控制）
+	{ID: notificationEventUpstreamUnhealthy, Name: "上游不健康", Description: "主动健康检查判定上游不可用", Category: notificationCategoryUpstream, Severity: notificationSeverityCritical, GatedBy: notificationGateObservability},
+	{ID: notificationEventUpstreamRecovered, Name: "上游恢复", Description: "上游重新通过健康检查", Category: notificationCategoryUpstream, Severity: notificationSeverityRecovery, GatedBy: notificationGateObservability},
+	{ID: notificationEventHealthCheckMisconfig, Name: "健康检查疑似配错", Description: "健康检查持续失败，通常意味着路径配置错误", Category: notificationCategoryUpstream, Severity: notificationSeverityWarning, GatedBy: notificationGateObservability},
+	// 运行观测（受观测告警总开关控制）
+	{ID: notificationEventReloadFailed, Name: "配置重载失败", Description: "Caddy 配置重载未成功", Category: notificationCategoryRuntime, Severity: notificationSeverityCritical, GatedBy: notificationGateObservability},
+	{ID: notificationEventLogSizeExceeded, Name: "日志体积超限", Description: "caddy.log 超过配置的体积阈值", Category: notificationCategoryRuntime, Severity: notificationSeverityWarning, GatedBy: notificationGateObservability},
+	{ID: notificationEventErrorRateSpike, Name: "错误率飙升", Description: "5xx 响应占比超过阈值", Category: notificationCategoryRuntime, Severity: notificationSeverityWarning, GatedBy: notificationGateObservability},
+	{ID: notificationEventLatencySpike, Name: "延迟飙升", Description: "P95 响应延迟超过阈值", Category: notificationCategoryRuntime, Severity: notificationSeverityWarning, GatedBy: notificationGateObservability},
 	// 系统
-	{notificationEventTest, "测试消息", "推送渠道连通性测试", notificationCategorySystem, notificationSeverityInfo},
+	{ID: notificationEventTest, Name: "测试消息", Description: "推送渠道连通性测试", Category: notificationCategorySystem, Severity: notificationSeverityInfo},
+}
+
+// notificationGateStates 返回各事件开关的当前状态。
+//
+// 前端据此把「当前不可能触发」的事件置灰：例如「启用观测告警」关闭时，
+// 观测类事件不会产生，勾选它们只会让用户误以为配好了却收不到消息。
+func notificationGateStates() map[string]map[string]any {
+	thresholds := currentAlertThresholds()
+	return map[string]map[string]any{
+		notificationGateObservability: {
+			"enabled":      thresholds.Enabled,
+			"label":        "观测告警",
+			"hint":         "在「系统管理 → 系统设置 → 观测告警」中启用后，这些消息才会产生",
+			"settings_url": "/settings/system",
+		},
+	}
 }
 
 // notificationEventSpecByID 按事件 ID 查找规格。
@@ -226,6 +253,8 @@ func notificationChannelsHandler(w http.ResponseWriter, r *http.Request) {
 			"channels":   items,
 			"events":     notificationEventSpecs,
 			"categories": notificationCategories,
+			// gates 暴露各开关的当前状态，供前端把「暂时不可能触发」的事件置灰。
+			"gates": notificationGateStates(),
 		})
 	case http.MethodPost:
 		var item notificationChannel

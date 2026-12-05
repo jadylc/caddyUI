@@ -15,6 +15,7 @@ export default function NotificationSettingsPage() {
 	const channels = data?.channels || [];
 	const events = data?.events || [];
 	const categories = data?.categories || [];
+	const gates = data?.gates || {};
 	const { pageItems: channelPageItems, pagination: channelPagination } = useLocalPagination(channels);
 
 	if (isLoading) return <LoadingPage />;
@@ -65,7 +66,9 @@ export default function NotificationSettingsPage() {
 							<Button
 								size="sm"
 								className="btn-azure"
-								onClick={() => showNotificationChannelModal({ events, categories, onSaved: refresh })}
+								onClick={() =>
+									showNotificationChannelModal({ events, categories, gates, onSaved: refresh })
+								}
 							>
 								<IconPlus size={18} />
 								新增渠道
@@ -115,6 +118,7 @@ export default function NotificationSettingsPage() {
 													channel: item,
 													events,
 													categories,
+													gates,
 													onSaved: refresh,
 												})
 											}
