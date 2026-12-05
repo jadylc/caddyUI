@@ -21,6 +21,23 @@ interface Props {
 	logFileSizeBytes?: number;
 }
 
+// ThresholdRow 阈值字段的容器。
+//
+// 关键点：这些字段出现在渠道弹窗的事件列表里，父容器只有半宽（col-md-6）
+// 甚至更窄，所以这里**不能再套 Bootstrap 栅格**（row + col-md-*），
+// 否则会二次切分导致挤压错行。改用 flex，单个字段最大 220px。
+function ThresholdRow({ children }: { children: React.ReactNode }) {
+	return (
+		<div className="d-flex flex-wrap gap-3 align-items-start mt-2">{children}</div>
+	);
+}
+
+// ThresholdItem 单个阈值字段的定宽容器。
+// minWidth 保证输入框不会被容器压到看不见数字。
+function ThresholdItem({ children }: { children: React.ReactNode }) {
+	return <div style={{ flex: "0 1 200px", minWidth: 160 }}>{children}</div>;
+}
+
 // ThresholdForEvent 按事件渲染其所需阈值。
 //
 // 设计要点：阈值跟随「勾选了哪些事件」出现，用户勾上「错误率飙升」
@@ -35,8 +52,8 @@ export function ThresholdForEvent({ eventId, cfg, onChange, logFileSizeBytes }: 
 	switch (eventId) {
 		case "upstream_unhealthy":
 			return (
-				<div className="row g-2 mt-1">
-					<div className="col-md-4">
+				<ThresholdRow>
+					<ThresholdItem>
 						<NumberField
 							id="alert-upstream-confirm"
 							label="连续不健康次数"
@@ -46,14 +63,14 @@ export function ThresholdForEvent({ eventId, cfg, onChange, logFileSizeBytes }: 
 							onChange={(value) => onChange("upstreamConfirmSamples", value)}
 							help="连续确认后才告警，抑制抖动"
 						/>
-					</div>
-				</div>
+					</ThresholdItem>
+				</ThresholdRow>
 			);
 
 		case "health_check_misconfigured":
 			return (
-				<div className="row g-2 mt-1">
-					<div className="col-md-4">
+				<ThresholdRow>
+					<ThresholdItem>
 						<NumberField
 							id="alert-health-min-count"
 							label="失败次数阈值"
@@ -63,14 +80,14 @@ export function ThresholdForEvent({ eventId, cfg, onChange, logFileSizeBytes }: 
 							onChange={(value) => onChange("healthCheckMinCount", value)}
 							help="达到该次数判定为「疑似配错」"
 						/>
-					</div>
-				</div>
+					</ThresholdItem>
+				</ThresholdRow>
 			);
 
 		case "log_size_exceeded":
 			return (
-				<div className="row g-2 mt-1">
-					<div className="col-md-4">
+				<ThresholdRow>
+					<ThresholdItem>
 						<NumberField
 							id="alert-log-size"
 							label="日志体积阈值"
@@ -81,14 +98,14 @@ export function ThresholdForEvent({ eventId, cfg, onChange, logFileSizeBytes }: 
 							onChange={(value) => onChange("logSizeWarnMB", value)}
 							help={logSizeText ?? "caddy.log 超过该体积时告警"}
 						/>
-					</div>
-				</div>
+					</ThresholdItem>
+				</ThresholdRow>
 			);
 
 		case "error_rate_spike":
 			return (
-				<div className="row g-2 mt-1">
-					<div className="col-md-3">
+				<ThresholdRow>
+					<ThresholdItem>
 						<NumberField
 							id="alert-error-rate-threshold"
 							label="5xx 占比阈值"
@@ -99,8 +116,8 @@ export function ThresholdForEvent({ eventId, cfg, onChange, logFileSizeBytes }: 
 							suffix="%"
 							onChange={(value) => onChange("errorRateThreshold", value / 100)}
 						/>
-					</div>
-					<div className="col-md-3">
+					</ThresholdItem>
+					<ThresholdItem>
 						<NumberField
 							id="alert-error-rate-min-requests"
 							label="最小请求数"
@@ -110,14 +127,14 @@ export function ThresholdForEvent({ eventId, cfg, onChange, logFileSizeBytes }: 
 							onChange={(value) => onChange("errorRateMinRequests", value)}
 							help="样本不足时不告警"
 						/>
-					</div>
-				</div>
+					</ThresholdItem>
+				</ThresholdRow>
 			);
 
 		case "latency_spike":
 			return (
-				<div className="row g-2 mt-1">
-					<div className="col-md-3">
+				<ThresholdRow>
+					<ThresholdItem>
 						<NumberField
 							id="alert-latency-threshold"
 							label="P95 延迟阈值"
@@ -127,8 +144,8 @@ export function ThresholdForEvent({ eventId, cfg, onChange, logFileSizeBytes }: 
 							suffix="ms"
 							onChange={(value) => onChange("latencyThresholdMS", value)}
 						/>
-					</div>
-				</div>
+					</ThresholdItem>
+				</ThresholdRow>
 			);
 
 		default:
@@ -147,26 +164,25 @@ export function eventNeedsThreshold(eventId: string): boolean {
 	].includes(eventId);
 }
 
-// AlertGlobalSettings 观测告警的全局设置：推送开关、巡检周期、免打扰。
+// AlertGlobalSettings 观测告警的全局设置：巡检周期、免打扰。
 //
 // 阈值本身分散在各事件下方（ThresholdForEvent），这里只放全局项。
+// 同样使用 flex 布局，避免在卡片中再套一层栅格。
 export function AlertGlobalSettings({ cfg, onChange }: Props) {
 	const startInvalid = !!cfg.quietHoursStart && !clockRe.test(cfg.quietHoursStart);
 	const endInvalid = !!cfg.quietHoursEnd && !clockRe.test(cfg.quietHoursEnd);
 
 	return (
 		<div>
-			<div className="row g-3 mb-3">
-				<div className="col-md-4">
-					<SelectField
-						id="alert-check-interval"
-						label="巡检周期"
-						value={cfg.checkInterval}
-						options={intervalOptions}
-						onChange={(value) => onChange("checkInterval", value)}
-						help="影响检测灵敏度与推送及时性"
-					/>
-				</div>
+			<div className="mb-3" style={{ maxWidth: 260 }}>
+				<SelectField
+					id="alert-check-interval"
+					label="巡检周期"
+					value={cfg.checkInterval}
+					options={intervalOptions}
+					onChange={(value) => onChange("checkInterval", value)}
+					help="影响检测灵敏度与推送及时性"
+				/>
 			</div>
 
 			<div className="mb-2">
@@ -179,8 +195,8 @@ export function AlertGlobalSettings({ cfg, onChange }: Props) {
 				/>
 			</div>
 			{cfg.quietHoursEnabled ? (
-				<div className="row g-3">
-					<div className="col-md-4">
+				<ThresholdRow>
+					<ThresholdItem>
 						<TextField
 							id="alert-quiet-start"
 							label="开始时间"
@@ -190,8 +206,8 @@ export function AlertGlobalSettings({ cfg, onChange }: Props) {
 							onChange={(value) => onChange("quietHoursStart", value)}
 							help={startInvalid ? "格式必须是 HH:MM" : "支持跨零点，如 23:00 到 08:00"}
 						/>
-					</div>
-					<div className="col-md-4">
+					</ThresholdItem>
+					<ThresholdItem>
 						<TextField
 							id="alert-quiet-end"
 							label="结束时间"
@@ -201,8 +217,8 @@ export function AlertGlobalSettings({ cfg, onChange }: Props) {
 							onChange={(value) => onChange("quietHoursEnd", value)}
 							help={endInvalid ? "格式必须是 HH:MM" : undefined}
 						/>
-					</div>
-				</div>
+					</ThresholdItem>
+				</ThresholdRow>
 			) : null}
 		</div>
 	);

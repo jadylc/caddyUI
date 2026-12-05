@@ -465,13 +465,15 @@ const NotificationChannelModal = EasyModal.create(
 											) : null}
 										</span>
 									</label>
-									<div className="row ps-4">
+									{/* 事件单列排布：阈值输入框需要足够宽度，
+										放在 col-md-6 的半宽列里会被压成一条。 */}
+									<div className="ps-4">
 										{group.events.map((event) => {
 											// 可选规则（错误率/延迟）不再禁用：勾选会自动启用规则并展开阈值，
 											// 这才是「配置时一次性配完」的合理路径。
 											const gate = eventGate(event);
 											return (
-												<div className="col-md-6" key={event.id}>
+												<div key={event.id} className="mb-1">
 													<label
 														className="form-check"
 														title={gate ? gate.hint : event.description}

@@ -34,7 +34,7 @@ export function NumberField({
 }: NumberFieldProps) {
 	return (
 		<div>
-			<label className="form-label" htmlFor={id}>
+			<label className="form-label" htmlFor={id} style={{ minHeight: 22 }}>
 				{label}
 			</label>
 			<div className="input-group">
@@ -42,20 +42,29 @@ export function NumberField({
 					id={id}
 					type="number"
 					className="form-control"
-					value={Number.isFinite(value) ? value : ""}
+					// value 可能是 undefined/NaN（配置未加载完），此时显示空串而非 "NaN"。
+					value={typeof value === "number" && Number.isFinite(value) ? value : ""}
 					min={min}
 					max={max}
 					step={step ?? 1}
 					disabled={disabled}
 					onChange={(event) => {
-						const next = Number(event.target.value);
-						// 空输入时回传 0，交由后端/校验统一处理。
+						const raw = event.target.value;
+						// 空输入回传 0，交由校验统一提示。
+						if (raw === "") {
+							onChange(0);
+							return;
+						}
+						const next = Number(raw);
 						onChange(Number.isFinite(next) ? next : 0);
 					}}
 				/>
 				{suffix ? <span className="input-group-text">{suffix}</span> : null}
 			</div>
-			{help ? <small className="text-muted">{help}</small> : null}
+			{/* 固定 help 区域高度，避免有无说明文字的字段高度不齐。 */}
+			<small className="text-muted d-block" style={{ minHeight: 18 }}>
+				{help ?? ""}
+			</small>
 		</div>
 	);
 }
