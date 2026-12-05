@@ -11,7 +11,13 @@ import {
 	updateNotificationChannel,
 } from "src/api/backend";
 import { Button } from "src/components";
-import { ThresholdForEvent, blankThresholds, eventNeedsThreshold } from "src/components/Form/AlertThresholdsFields";
+import { SelectField } from "src/components/Form/AlertFields";
+import {
+	ThresholdForEvent,
+	blankThresholds,
+	eventNeedsThreshold,
+	intervalOptions,
+} from "src/components/Form/AlertThresholdsFields";
 import { useAlertThresholds, useSetAlertThresholds } from "src/hooks";
 import { useConfirmClose } from "src/hooks/useConfirmClose";
 import { showSuccess } from "src/notifications";
@@ -162,6 +168,10 @@ const NotificationChannelModal = EasyModal.create(
 		}
 		return found;
 	};
+
+	// 观测类分组：这些事件的检测节奏由「巡检周期」控制。
+	const isObservabilityCategory = (categoryId: string) =>
+		categoryId === "upstream" || categoryId === "runtime";
 
 	// 按分类分组事件；无分类信息时回退为一个「全部消息」组，保持旧行为。
 	const groupedEvents = (() => {
@@ -518,6 +528,19 @@ const NotificationChannelModal = EasyModal.create(
 											勾选「{gate.label}」相关事件会自动启用该规则，并展开阈值配置。
 										</div>
 									))}
+									{/* 观测类分组附带巡检周期：它是这些事件的检测节奏，与阈值一起配完。 */}
+									{isObservabilityCategory(group.id) ? (
+										<div className="mt-2" style={{ maxWidth: 240 }}>
+											<SelectField
+												id={`alert-interval-${group.id}`}
+												label="巡检周期"
+												value={alertCfg.checkInterval}
+												options={intervalOptions}
+												onChange={(value) => updateAlertThreshold("checkInterval", value)}
+												help="检测异常的频率；无渠道订阅时不会运行"
+											/>
+										</div>
+									) : null}
 								</div>
 							);
 						})}

@@ -374,12 +374,53 @@ func recoverySignalFor(key string) (alertSignal, bool) {
 	return alertSignal{}, false
 }
 
+// observabilityEventIDs 是全部观测类事件。
+func observabilityEventIDs() []string {
+	out := []string{}
+	for _, spec := range notificationEventSpecs {
+		if spec.Category == notificationCategoryUpstream || spec.Category == notificationCategoryRuntime {
+			out = append(out, spec.ID)
+		}
+	}
+	return out
+}
+
+// anyChannelSubscribesObservability 判断是否有启用的渠道会接收观测类事件。
+//
+// 判定与 channelAllowsEvent 保持一致：空订阅列表表示「接收全部」，
+// 因此只要存在一个启用的、订阅列表为空的渠道，就认为需要巡检。
+func anyChannelSubscribesObservability() bool {
+	channels, err := loadNotificationChannels()
+	if err != nil {
+		return false
+	}
+	events := observabilityEventIDs()
+	for _, channel := range channels {
+		if !channel.Enabled {
+			continue
+		}
+		for _, event := range events {
+			if channelAllowsEvent(channel, event) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // runAlertEvaluation 执行一轮巡检：采集 → 识别 → 状态迁移 → 推送。
 //
 // 检测（采集与状态迁移）始终运行，保证运行观测页面能看到真实异常；
 // Enabled 只决定识别出的异常是否推送出去。
 func runAlertEvaluation() {
 	thresholds := currentAlertThresholds()
+
+	// 没有任何渠道订阅观测类事件时不必采集：本轮不会推送任何东西，
+	// 而采集本身有成本（拉指标、扫日志、读各站点访问日志）。
+	if !anyChannelSubscribesObservability() {
+		return
+	}
+
 	now := time.Now()
 	overview := collectObservabilityOverview(now)
 	signals := evaluateAlertSignals(overview, thresholds)
@@ -412,8 +453,12 @@ func runAlertEvaluation() {
 	}
 }
 
-// runObservabilityAlertLoop 后台巡检循环，周期来自系统设置。
-// 首轮延迟执行，避免与启动迁移争抢资源。
+// runObservabilityAlertLoop 后台巡检循环。
+//
+// 巡检的唯一产出是「发现异常 → 发通知」，而运行观测页面是用户打开时
+// 实时采集的，不依赖巡检。因此没有任何渠道订阅观测类事件时，
+// 巡检完全没有意义——它会每轮都做完整采集（拉指标、扫日志、读访问日志）却什么都不做。
+// 这里在每轮开始前检查订阅情况，没有订阅就跳过本轮采集。
 func runObservabilityAlertLoop() {
 	time.Sleep(30 * time.Second)
 	alertStates.load()

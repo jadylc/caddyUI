@@ -2,7 +2,7 @@ import type { AlertThresholds } from "src/api/backend";
 import { NumberField, SelectField, SwitchField, TextField } from "./AlertFields";
 
 // 巡检周期选项：与后端 15s~10m 的允许范围对应。
-const intervalOptions = [
+export const intervalOptions = [
 	{ value: "15s", label: "15 秒" },
 	{ value: "30s", label: "30 秒" },
 	{ value: "1m", label: "1 分钟" },
