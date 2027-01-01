@@ -741,6 +741,65 @@ func validateCredentialSecretBySpec(c Credential) error {
 	return nil
 }
 
+func extractMetaCredentialSecrets(meta map[string]any) map[string]string {
+	if meta == nil {
+		return nil
+	}
+	raw, ok := meta["credential_secrets"]
+	if !ok || raw == nil {
+		raw, ok = meta["credentialSecrets"]
+	}
+	if !ok || raw == nil {
+		return nil
+	}
+	out := map[string]string{}
+	switch m := raw.(type) {
+	case map[string]string:
+		for k, v := range m {
+			if trimmed := strings.TrimSpace(v); trimmed != "" {
+				out[k] = trimmed
+			}
+		}
+	case map[string]any:
+		for k, v := range m {
+			if s, ok := v.(string); ok {
+				if trimmed := strings.TrimSpace(s); trimmed != "" {
+					out[k] = trimmed
+				}
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// credentialFromDNSProviderMeta 优先按 env 文本解析凭据；若文本为空则回退读取 meta.credential_secrets。
+func credentialFromDNSProviderMeta(provider string, raw string, meta map[string]any) (Credential, error) {
+	if strings.TrimSpace(raw) != "" {
+		return credentialFromDNSProvider(provider, raw)
+	}
+	secrets := extractMetaCredentialSecrets(meta)
+	if len(secrets) == 0 {
+		return credentialFromDNSProvider(provider, raw)
+	}
+	spec := providerSpecByID(provider)
+	if spec == nil {
+		return Credential{}, fmt.Errorf("不支持的 DNS 提供商：%s", provider)
+	}
+	cred := Credential{Provider: spec.ID}
+	for _, f := range spec.Fields {
+		if value := strings.TrimSpace(secrets[f.Key]); value != "" {
+			credentialSetSecret(&cred, f.Key, value)
+		}
+	}
+	if err := validateCredentialSecretBySpec(cred); err != nil {
+		return Credential{}, err
+	}
+	return cred, nil
+}
+
 // credentialFromDNSProvider 解析 env 文本形式的凭据（历史导入路径）。
 func credentialFromDNSProvider(provider string, raw string) (Credential, error) {
 	spec := providerSpecByID(provider)

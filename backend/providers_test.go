@@ -423,3 +423,39 @@ func TestCredentialCreateAcceptsSecretsOnly(t *testing.T) {
 		t.Fatalf("credentials.json 不应出现 secrets: %s", raw)
 	}
 }
+
+func TestCreateACMECertificateFromNPMWithDNSPodCredentialSecrets(t *testing.T) {
+	withTempRuntimePaths(t, t.TempDir())
+	stubCaddyValidate(t)
+	reloadServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer reloadServer.Close()
+	caddyAdmin = reloadServer.URL
+
+	cert, err := createACMECertificateFromNPM(npmCertificate{
+		DomainNames: []string{"example.com"},
+		Provider:    "auto",
+		Meta: map[string]any{
+			"dns_challenge":            true,
+			"dns_provider":             "dnspod",
+			"dns_provider_credentials": "",
+			"credential_secrets": map[string]any{
+				"dnspod_token": "123456,abcdef",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("createACMECertificateFromNPM with credential_secrets failed: %v", err)
+	}
+	if len(cert.DomainNames) != 1 || cert.DomainNames[0] != "example.com" {
+		t.Fatalf("unexpected cert domains: %#v", cert.DomainNames)
+	}
+	creds, err := loadCredentials()
+	if err != nil {
+		t.Fatalf("loadCredentials error: %v", err)
+	}
+	if len(creds) != 1 || creds[0].Provider != "dnspod" || creds[0].DNSPodToken != "123456,abcdef" {
+		t.Fatalf("saved credentials = %#v, want dnspod with token 123456,abcdef", creds)
+	}
+}

@@ -99,7 +99,10 @@ export function DNSProviderFields({ showBoundaryBox = false, optional = false }:
 	// 按字段 schema 生成后端凭据文本（KEY=VALUE），与历史 dns_provider_credentials 契约一致。
 	const buildCredentialsText = (fields: ProviderField[], secrets: Record<string, string>) => {
 		return fields
-			.map((field) => (field.env_name ? `${field.env_name}=${secrets[field.key] || ""}` : ""))
+			.map((field) => {
+				const envName = field.envName || field.env_name;
+				return envName ? `${envName}=${secrets[field.key] || ""}` : "";
+			})
 			.filter((line) => line !== "")
 			.join("\n");
 	};

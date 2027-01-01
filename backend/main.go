@@ -8576,7 +8576,7 @@ func createACMECertificateFromNPM(item npmCertificate) (npmCertificate, error) {
 			credID = strings.TrimSpace(v)
 		}
 	}
-	if strings.TrimSpace(rawCreds) == "" && credID != "" {
+	if strings.TrimSpace(rawCreds) == "" && len(extractMetaCredentialSecrets(item.Meta)) == 0 && credID != "" {
 		var ok bool
 		cred, ok = findCredential(credID, creds)
 		if !ok {
@@ -8584,7 +8584,7 @@ func createACMECertificateFromNPM(item npmCertificate) (npmCertificate, error) {
 		}
 	} else {
 		var err error
-		cred, err = credentialFromDNSProvider(provider, rawCreds)
+		cred, err = credentialFromDNSProviderMeta(provider, rawCreds, item.Meta)
 		if err != nil {
 			return npmCertificate{}, err
 		}
