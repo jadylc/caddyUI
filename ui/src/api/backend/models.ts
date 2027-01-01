@@ -665,6 +665,7 @@ export interface ProviderField {
 	help?: string;
 	secret: boolean;
 	required: boolean;
+	envName?: string;
 	env_name?: string;
 }
 
